@@ -422,22 +422,20 @@ print-%:
 # objects instrumented at the old level (or not at all) against a libbwa.a
 # built at the new one. ZLIBNG_USE_VENDORED is keyed too: it picks which
 # zlib-ng the unit binary links, and no object prerequisite changes when it
-# flips, so without it a switched build would keep the old link. The
-# parent's arch flags are keyed because they set SIMD_WIDTH8/16, which size
-# test buffers: objects kept from an SSE4.1 build overrun them against an AVX2
-# libbwa.a. Standalone runs (test/run_unit_tests.sh) pass no arch flags and keep
-# the recorded ones, so they do not rebuild every object. The rest of the flag
-# text is not keyed.
+# flips, so without it a switched build would keep the old link. It is keyed
+# on those knobs only, not on the whole flag text, because this directory is
+# built both by the parent's test-binaries (with its arch flags) and
+# standalone by test/run_unit_tests.sh (without them); a full-text key would
+# rebuild every object between the two.
 #
 # Written at parse time rather than by a FORCE recipe, so the stamp is a plain
 # file to make: a dry run (`make -n`, which test/regression/make_test_relink.sh
 # relies on) would otherwise assume a FORCE'd stamp was remade and report every
-# object and binary out of date. The value is make flags (no quotes), and
+# object and binary out of date. The value is four make flags (no quotes), and
 # the write goes through a per-process temp file and mv, so concurrent makes
 # cannot leave a torn stamp.
 TEST_FLAGS_STAMP := .test-build-flags
-TEST_FLAGS_ARCH := $(or $(strip $(ARCH_FLAGS_FROM_PARENT)),$(shell sed -n 's/.*|ARCH_FLAGS=//p' $(TEST_FLAGS_STAMP) 2>/dev/null))
-TEST_FLAGS_SIG := COVERAGE=$(COVERAGE)|COVERAGE_OPT=$(if $(COVERAGE),$(COVERAGE_OPT))|ASAN=$(strip $(ASAN))|ZLIBNG_USE_VENDORED=$(ZLIBNG_USE_VENDORED)|ARCH_FLAGS=$(TEST_FLAGS_ARCH)
+TEST_FLAGS_SIG := COVERAGE=$(COVERAGE)|COVERAGE_OPT=$(if $(COVERAGE),$(COVERAGE_OPT))|ASAN=$(strip $(ASAN))|ZLIBNG_USE_VENDORED=$(ZLIBNG_USE_VENDORED)
 ifneq ($(shell cat $(TEST_FLAGS_STAMP) 2>/dev/null),$(TEST_FLAGS_SIG))
     $(shell printf '%s\n' '$(TEST_FLAGS_SIG)' > $(TEST_FLAGS_STAMP).$$$$ && mv $(TEST_FLAGS_STAMP).$$$$ $(TEST_FLAGS_STAMP))
 endif
