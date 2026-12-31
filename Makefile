@@ -212,16 +212,19 @@ MIMALLOC_BUILD = $(MIMALLOC_SRC)/build
 # Per-platform library basename. Linux: static archive. macOS: dynamic lib
 # (mimalloc's malloc override on macOS requires a dylib + dyld interposing).
 ifeq ($(UNAME_S),Darwin)
-    MIMALLOC_LIB = $(MIMALLOC_BUILD)/libmimalloc.dylib
+    MIMALLOC_BUNDLED_LIB = $(MIMALLOC_BUILD)/libmimalloc.dylib
     MIMALLOC_CMAKE_FLAGS = -DMI_BUILD_SHARED=ON -DMI_BUILD_STATIC=OFF \
                            -DMI_BUILD_OBJECT=OFF -DMI_BUILD_TESTS=OFF \
                            -DMI_OVERRIDE=ON -DCMAKE_BUILD_TYPE=Release
 else
-    MIMALLOC_LIB = $(MIMALLOC_BUILD)/libmimalloc.a
+    MIMALLOC_BUNDLED_LIB = $(MIMALLOC_BUILD)/libmimalloc.a
     MIMALLOC_CMAKE_FLAGS = -DMI_BUILD_SHARED=OFF -DMI_BUILD_STATIC=ON \
                            -DMI_BUILD_OBJECT=OFF -DMI_BUILD_TESTS=OFF \
                            -DMI_OVERRIDE=ON -DCMAKE_BUILD_TYPE=Release
 endif
+# As for HTS_LIB below, this may name an installed library instead. macOS then needs
+# a matching MIMALLOC_LDFLAGS too.
+MIMALLOC_LIB = $(MIMALLOC_BUNDLED_LIB)
 
 # Link flags that inject mimalloc's malloc overrides.
 # On Linux, --whole-archive forces the linker to keep symbols it would
@@ -509,7 +512,7 @@ endif
 # HTSLIB_static_LIBS / HTSLIB_static_LDFLAGS in time for the link
 # recipe we rely on GNU Make's "remade-makefiles" restart loop, which
 # only fires when the include file is itself a target with a non-empty
-# recipe in this Makefile. The rule is declared next to the `$(HTS_LIB)`
+# recipe in this Makefile. The rule is declared next to the `$(HTS_BUNDLED_LIB)`
 # recipe further down (where HTS_LIB is in scope and the build-time
 # concerns sit together); the `@:` recipe there is required -- a
 # prereq-only rule does NOT trigger restart.
@@ -542,7 +545,11 @@ OBJS=		src/fastmap.o src/bwtindex.o src/utils.o src/kthread.o \
 KERNEL_BASELINE_OBJS = src/bandedSWA.o src/kswv.o src/ksw.o src/sam_encode.o
 OBJS += $(KERNEL_BASELINE_OBJS)
 BWA_LIB=    libbwa.a
-HTS_LIB=    ext/htslib/libhts.a
+# HTS_LIB may name an installed htslib instead (packagers do this). Only the bundled
+# archive has a build rule, so make never rebuilds or removes an installed one. This is
+# only the prerequisite: the link finds the library through -lhts and LDFLAGS.
+HTS_BUNDLED_LIB = ext/htslib/libhts.a
+HTS_LIB=    $(HTS_BUNDLED_LIB)
 
 # Standalone test binaries this Makefile builds and links itself, named once so
 # .PHONY, `test:`, `clean` and the object list below all derive from one place.
@@ -1494,11 +1501,12 @@ bandedswa_high_h0_zdrop_test: $(BWA_LIB) $(HTS_LIB) src/bandedSWA.native.o test/
 # libbwa.a, which then lacks kswv::getScores8 — the BWA_TESTS_HAVE_KSWV
 # macro guards the test away).
 .PHONY: test-binaries
-# $(HTS_LIB) is a real link-time dep: test/Makefile's bwa_mem3_tests_unit
-# recipe references ../ext/htslib/libhts.a directly. Without this prereq,
+# $(HTS_BUNDLED_LIB) is a real link-time dep, whatever HTS_LIB names:
+# test/Makefile's bwa_mem3_tests_unit recipe references ../ext/htslib/libhts.a
+# directly. Without this prereq,
 # callers that skip the bwa-mem3 binary build (which builds it as a
 # side-effect of $(EXE) deps) link-fail.
-test-binaries: $(BWA_LIB) $(HTS_LIB) $(ROWALT_KERNEL_OBJ)
+test-binaries: $(BWA_LIB) $(HTS_BUNDLED_LIB) $(ROWALT_KERNEL_OBJ)
 	$(MAKE) -C test framework unit integration tools \
 	    CXX="$(CXX)" \
 	    COVERAGE=$(COVERAGE) \
@@ -2070,7 +2078,7 @@ $(BWA_LIB):$(OBJS) $(KERNEL_TIER_OBJS) $(OBJS_STAMP)
 # libhts.a then silently lacks the htscodecs objects and the final link of
 # bwa-mem3 fails on undefined rans_*/tok3_* symbols, far from the cause.
 # Fail here instead, with the fix.
-# One shell statement, used twice in the $(HTS_LIB) recipe and by the
+# One shell statement, used twice in the $(HTS_BUNDLED_LIB) recipe and by the
 # check-htscodecs-fragment target below. Only active once configure has
 # turned htscodecs.mk into a symlink; a fresh checkout has a regular file
 # there and nothing to check.
@@ -2083,7 +2091,7 @@ HTSCODECS_FRAGMENT_CHECK = if [ -L ext/htslib/htscodecs.mk ] && \
 fi
 
 # The fragment guard is an order-only prerequisite (check-htscodecs-fragment): it
-# fires whenever $(HTS_LIB) is CONSIDERED -- including when libhts.a is up to date
+# fires whenever $(HTS_BUNDLED_LIB) is CONSIDERED -- including when libhts.a is up to date
 # but incomplete (a corrupted htscodecs_bundled.mk), where the recipe below is
 # skipped entirely -- without marking the archive out of date or rerunning the
 # sub-make. It runs again at the end of the recipe (a clobber the sub-make just
@@ -2132,7 +2140,7 @@ ifeq ($(DRY_RUN),)
 		$(call SOURCE_ID,ext/htslib,ext/htslib/htslib/hts.h,HTS_VERSION); \
 		codecs=; [ ! -e ext/htslib/htscodecs/.git ] || codecs=$$(git -C ext/htslib/htscodecs rev-parse HEAD 2>/dev/null) || codecs=; \
 		printf '%s\n' "$$src" "$$codecs" '$(strip $(HTS_CONFIGURE_FLAGS))' > $@.tmp; \
-		if ! cmp -s $@.tmp $@ 2>/dev/null; then rm -f ext/htslib/config.mk $(HTS_LIB) && mv $@.tmp $@; \
+		if ! cmp -s $@.tmp $@ 2>/dev/null; then rm -f ext/htslib/config.mk $(HTS_BUNDLED_LIB) && mv $@.tmp $@; \
 		else rm -f $@.tmp; fi; \
 	fi
 endif
@@ -2143,7 +2151,7 @@ endif
 # removed here, or a bump would leave untracked files in the submodule. The suffix
 # is pinned because autoreconf takes it from SIMPLE_BACKUP_SUFFIX when that is set.
 HTS_AUTORECONF_BACKUPS = configure~ config.h.in~ config.guess~ config.sub~ install-sh~
-$(HTS_LIB): $(HTS_STAMP) | check-htscodecs-fragment
+$(HTS_BUNDLED_LIB): $(HTS_STAMP) | check-htscodecs-fragment
 ifeq ($(DRY_RUN),)
 	cd ext/htslib && \
 	    ([ -f config.mk ] || (SIMPLE_BACKUP_SUFFIX='~' autoreconf -i && rm -f $(HTS_AUTORECONF_BACKUPS) && \
@@ -2160,7 +2168,7 @@ check-htscodecs-fragment:
 # Companion to the `-include ext/htslib/htslib_static.mk` near LIBS:
 # declare the include file as a target with a non-empty recipe so GNU
 # Make's "remade-makefiles" restart loop fires on the first parse,
-# builds $(HTS_LIB) (which generates htslib_static.mk as a side effect
+# builds $(HTS_LIB) (when bundled, that generates htslib_static.mk as a side effect
 # of the `make libhts.a htslib_static.mk` invocation above), then
 # re-parses this Makefile so HTSLIB_static_LIBS / HTSLIB_static_LDFLAGS
 # resolve in time for the link recipe. `@:` is required -- without a
@@ -2233,7 +2241,7 @@ endif
 # changed; it then starts from an empty build tree (keeping only the stamp), so
 # a CMake cache from another mimalloc version is never reused. USE_MIMALLOC=0
 # consumers simply don't depend on it.
-$(MIMALLOC_LIB): $(MIMALLOC_STAMP)
+$(MIMALLOC_BUNDLED_LIB): $(MIMALLOC_STAMP)
 	@if [ ! -f $(MIMALLOC_SRC)/CMakeLists.txt ]; then \
 		echo "ERROR: $(MIMALLOC_SRC) is empty. Run: git submodule update --init --recursive"; \
 		exit 1; \
