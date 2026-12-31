@@ -68,6 +68,22 @@ restore_mtimes() {
 }
 trap restore_mtimes EXIT
 
+# The stamp that rebuilds the test objects follows the parent's arch flags, and a
+# standalone make, which passes none, keeps the recorded ones. A private stamp
+# file, since parsing test/Makefile writes it.
+arch_sig() { "$MAKE" -s -C test "TEST_FLAGS_STAMP=$refdir/arch-stamp" "$@" print-TEST_FLAGS_SIG | tail -n 1; }
+sig_sse41=$(arch_sig ARCH_FLAGS_FROM_PARENT=-msse4.1)
+sig_avx2=$(arch_sig ARCH_FLAGS_FROM_PARENT=-mavx2)
+sig_standalone=$(arch_sig)
+if [[ $sig_sse41 == "$sig_avx2" ]]; then
+    echo 'FAIL: test objects are not rebuilt when the arch flags change'
+    exit 1
+fi
+if [[ $sig_standalone != "$sig_avx2" ]]; then
+    echo 'FAIL: a standalone make -C test drops the recorded arch flags and rebuilds every object'
+    exit 1
+fi
+
 # A mode switch must not dirty the test flag stamp or rebuild every object:
 # this test isolates archive dependencies, not the mode-switch rebuild gate.
 flags_sig=$("$MAKE" -s -C test print-TEST_FLAGS_SIG | tail -n 1)
